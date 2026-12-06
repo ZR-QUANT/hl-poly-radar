@@ -1,0 +1,16 @@
+{
+  "name": "hl-poly-radar",
+  "version": "1.0.0",
+  "description": "Zero-dependency Hyperliquid & Polymarket execution edge scanner (Funding Carry, Basis, Impact Spread, Maker Rebate & Builder Code Router)",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "start": "node radar.mjs",
+    "watch": "node radar.mjs --watch 5",
+    "web": "node radar.mjs --web",
+    "test": "node --test test/radar.test.mjs"
+  }
+}
