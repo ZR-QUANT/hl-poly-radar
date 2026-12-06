@@ -1,16 +1,25 @@
 {
   "name": "hl-poly-radar",
-  "version": "1.0.0",
-  "description": "Zero-dependency Hyperliquid & Polymarket execution edge scanner (Funding Carry, Basis, Impact Spread, Maker Rebate & Builder Code Router)",
+  "version": "2.0.0",
+  "description": "Zero-dependency Hyperliquid L1 (L2 Depth, Funding Carry, ApproveAgent + Builder Code, Risk Circuit Breaker) & Polymarket CLOB quantitative execution terminal",
   "type": "module",
-  "license": "MIT",
-  "engines": {
-    "node": ">=20.0.0"
-  },
+  "main": "radar.mjs",
   "scripts": {
     "start": "node radar.mjs",
     "watch": "node radar.mjs --watch 5",
     "web": "node radar.mjs --web",
     "test": "node --test test/radar.test.mjs"
-  }
+  },
+  "keywords": [
+    "hyperliquid",
+    "polymarket",
+    "quant",
+    "trading-bot",
+    "orderbook",
+    "funding-rate",
+    "market-making",
+    "clob"
+  ],
+  "author": "ZR-QUANT",
+  "license": "MIT"
 }

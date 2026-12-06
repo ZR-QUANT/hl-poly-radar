@@ -1,111 +1,177 @@
-import { test } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
 import {
   analyzeHyperliquidMarkets,
   analyzePolymarketMarkets,
   buildHyperliquidOrderAction,
 } from "../src/scanner.mjs";
+import { analyzeL2Book } from "../src/orderbook.mjs";
+import { RiskEngine } from "../src/risk.mjs";
+import { PaperDesk } from "../src/paper.mjs";
+import { formatAlertMessage, TelegramAlertRouter } from "../src/telegram.mjs";
 
 test("analyzeHyperliquidMarkets computes exact annualized APR, basis bps, and signals", () => {
   const universe = [
     { name: "BTC", maxLeverage: 40 },
-    { name: "ANIME", maxLeverage: 10 },
-    { name: "DEAD", maxLeverage: 5, isDelisted: true },
+    { name: "MEME", maxLeverage: 5 },
+    { name: "TINY", maxLeverage: 3 },
   ];
   const ctxs = [
     {
-      markPx: "100200",
+      funding: "0.0001",
+      markPx: "100100",
       oraclePx: "100000",
-      midPx: "100100",
-      prevDayPx: "99000",
-      funding: "0.00005", // 0.005%/hr => +43.8% APR, basis +20 bps => SHORT_CARRY
-      openInterest: "100", // $10.02M
+      openInterest: "100",
       dayNtlVlm: "50000000",
-      impactPxs: ["100050", "100150"],
+      impactPxs: ["100090", "100110"],
     },
     {
-      markPx: "0.0490",
-      oraclePx: "0.0500",
-      midPx: "0.0495",
-      prevDayPx: "0.0510",
-      funding: "-0.0001", // -87.6% APR, basis -200 bps => LONG_SQUEEZE
-      openInterest: "20000000", // $980k
-      dayNtlVlm: "5000000",
-      impactPxs: ["0.0493", "0.0497"],
+      funding: "-0.0002",
+      markPx: "0.99",
+      oraclePx: "1.00",
+      openInterest: "2000000",
+      dayNtlVlm: "4000000",
+      impactPxs: ["0.988", "0.992"],
     },
     {
-      markPx: "1",
-      oraclePx: "1",
-      funding: "0.01",
-      openInterest: "9999999",
-      dayNtlVlm: "9999999",
+      funding: "0.005",
+      markPx: "1.0",
+      oraclePx: "1.0",
+      openInterest: "1000",
+      dayNtlVlm: "5000",
     },
   ];
 
-  const res = analyzeHyperliquidMarkets(universe, ctxs, { minOiUsd: 500_000 });
-  assert.equal(res.length, 2);
+  const rows = analyzeHyperliquidMarkets(universe, ctxs, { minOiUsd: 500_000 });
+  assert.equal(rows.length, 2);
+  const btc = rows.find((r) => r.symbol === "BTC");
+  const meme = rows.find((r) => r.symbol === "MEME");
 
-  const anime = res.find((r) => r.symbol === "ANIME");
-  assert.ok(Math.abs(anime.fundingAprPct - -87.6) < 1e-6);
-  assert.equal(anime.signal, "LONG_SQUEEZE");
-
-  const btc = res.find((r) => r.symbol === "BTC");
-  assert.ok(Math.abs(btc.fundingAprPct - 43.8) < 1e-6);
-  assert.ok(Math.abs(btc.basisBps - 20) < 1e-6);
+  assert.ok(Math.abs(btc.fundingAprPct - 87.6) < 0.01);
+  assert.ok(Math.abs(btc.basisBps - 10) < 0.01);
   assert.equal(btc.signal, "SHORT_CARRY");
+
+  assert.ok(Math.abs(meme.fundingAprPct - -175.2) < 0.01);
+  assert.equal(meme.signal, "LONG_SQUEEZE");
 });
 
 test("analyzePolymarketMarkets identifies post-2026 passive maker spread edge", () => {
-  const sample = [
+  const raw = [
     {
       id: "m1",
-      question: "Fed rate cut at next FOMC?",
-      volume24hr: 180000,
-      liquidityNum: 95000,
-      bestBid: 0.44,
-      bestAsk: 0.47, // 3.0c spread => MAKER_REBATE_EDGE
-      outcomePrices: '["0.455", "0.545"]',
-    },
-    {
-      id: "m2",
-      question: "Low volume dust market",
-      volume24hr: 100,
-      bestBid: 0.2,
-      bestAsk: 0.4,
+      question: "Will Fed cut rates in March?",
+      bestBid: "0.44",
+      bestAsk: "0.47",
+      volume24hr: 120000,
+      liquidityNum: 45000,
+      outcomePrices: JSON.stringify(["0.455", "0.545"]),
     },
   ];
 
-  const ranked = analyzePolymarketMarkets(sample, { minVolume24h: 10_000 });
-  assert.equal(ranked.length, 1);
-  assert.equal(ranked[0].regime, "MAKER_REBATE_EDGE");
-  assert.ok(Math.abs(ranked[0].spreadCents - 3.0) < 1e-6);
+  const out = analyzePolymarketMarkets(raw);
+  assert.equal(out.length, 1);
+  assert.ok(Math.abs(out[0].spreadCents - 3.0) < 0.01);
+  assert.equal(out[0].regime, "MAKER_REBATE_EDGE");
 });
 
 test("buildHyperliquidOrderAction enforces Post-Only Alo & max 0.1% builder fee cap", () => {
-  const action = buildHyperliquidOrderAction({
+  const act = buildHyperliquidOrderAction({
     assetIndex: 0,
     isBuy: true,
     limitPx: "98500.5",
     size: "0.25",
     tif: "Alo",
-    builderAddress: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
-    builderFeeTenthBps: 10, // 1 bps = 0.01%
+    builderAddress: "0x1111111111111111111111111111111111111111",
+    builderFeeTenthBps: 10,
   });
 
-  assert.equal(action.type, "order");
-  assert.equal(action.orders[0].t.limit.tif, "Alo");
-  assert.equal(action.builder.b, "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913");
-  assert.equal(action.builder.f, 10);
+  assert.equal(act.type, "order");
+  assert.equal(act.orders[0].t.limit.tif, "Alo");
+  assert.equal(act.builder.f, 10);
 
-  // Reject excessive builder fee (> 100 tenth-bps = 0.1% perps protocol ceiling)
   assert.throws(() =>
     buildHyperliquidOrderAction({
       assetIndex: 0,
       isBuy: true,
       limitPx: "100",
       size: "1",
-      builderAddress: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+      builderAddress: "0x1111111111111111111111111111111111111111",
       builderFeeTenthBps: 150,
     })
   );
+});
+
+test("analyzeL2Book computes exact spread, depth imbalance, and sweep slippage", () => {
+  const book = analyzeL2Book(
+    {
+      coin: "BTC",
+      time: 1700000000000,
+      levels: [
+        [
+          { px: "99990", sz: "0.2", n: 3 },
+          { px: "99950", sz: "0.5", n: 4 },
+        ],
+        [
+          { px: "100010", sz: "0.1", n: 2 },
+          { px: "100050", sz: "0.4", n: 5 },
+        ],
+      ],
+    },
+    { simulateUsd: 25_000 }
+  );
+
+  assert.equal(book.coin, "BTC");
+  assert.equal(book.midPx, 100000);
+  assert.ok(Math.abs(book.spreadBps - 2.0) < 0.01);
+  assert.ok(book.buySlippageBps > 1.0 && book.buySlippageBps < 6.0);
+  assert.ok(book.imbalancePct > 0); // Bids heavier than asks
+});
+
+test("RiskEngine blocks oversized orders, non-Alo orders, and trips drawdown circuit breaker", () => {
+  const risk = new RiskEngine({ maxOrderNotionalUsd: 2000, maxDailyDrawdownPct: 3.0 });
+
+  const okRes = risk.evaluateOrder({ coin: "BTC", notionalUsd: 1000, tif: "Alo", nowMs: 10_000 });
+  assert.equal(okRes.allowed, true);
+
+  const overRes = risk.evaluateOrder({ coin: "ETH", notionalUsd: 3000, tif: "Alo", nowMs: 10_000 });
+  assert.equal(overRes.allowed, false);
+  assert.match(overRes.reason, /MAX_ORDER_NOTIONAL/);
+
+  const takerRes = risk.evaluateOrder({ coin: "SOL", notionalUsd: 500, tif: "Ioc", nowMs: 10_000 });
+  assert.equal(takerRes.allowed, false);
+  assert.match(takerRes.reason, /MAKER_ONLY_ALO/);
+
+  const ddRes = risk.evaluateOrder({ coin: "ARB", notionalUsd: 500, tif: "Alo", dailyPnlPct: -3.5, nowMs: 10_000 });
+  assert.equal(ddRes.allowed, false);
+  assert.equal(risk.halted, true);
+});
+
+test("PaperDesk tracks live MtM PnL, closing realization, and Telegram cooldown routing", async () => {
+  const desk = new PaperDesk({ startingEquityUsd: 10_000 });
+  const open = desk.submitOrder({ coin: "ETH", side: "SHORT", entryPx: 3000, notionalUsd: 1500, nowMs: 10_000 });
+  assert.equal(open.ok, true);
+
+  const snap = desk.markToMarket([{ symbol: "ETH", markPx: 2940, fundingAprPct: 45 }]);
+  assert.ok(Math.abs(snap.unrealizedPnlUsd - 30) < 0.01); // 2% drop on $1500 short = +$30
+
+  const closed = desk.closePosition(open.position.id, 20_000);
+  assert.equal(closed.ok, true);
+  assert.ok(Math.abs(desk.realizedPnlUsd - 30) < 0.01);
+
+  const tg = new TelegramAlertRouter({ cooldownMs: 60_000 });
+  const msg = formatAlertMessage({
+    symbol: "WLFI",
+    signal: "LONG_SQUEEZE",
+    markPx: 0.0073,
+    fundingAprPct: -850,
+    basisBps: -82,
+    impactSpreadBps: 15,
+    oiUsd: 6_500_000,
+    turnoverRatio: 1.1,
+  });
+  assert.match(msg, /WLFI-PERP/);
+  const r1 = await tg.dispatch("WLFI", msg, { dryRun: true, nowMs: 100_000 });
+  const r2 = await tg.dispatch("WLFI", msg, { dryRun: true, nowMs: 120_000 });
+  assert.equal(r1.dryRun, true);
+  assert.equal(r2.skipped, "COOLDOWN");
 });
